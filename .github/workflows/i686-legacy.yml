@@ -1,0 +1,47 @@
+name: i686 Legacy BIOS Stage 1
+on:
+  push:
+    branches: ["port/i686-legacy-bios"]
+  pull_request:
+    branches: ["port/i686-legacy-bios"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib binutils grub-pc-bin grub-common xorriso qemu-system-x86 python3 make mtools
+      - name: Build
+        run: make clean all
+      - name: Verify ELF32 and Multiboot2
+        run: make verify
+      - name: Build BIOS ISO
+        run: make iso
+      - name: Boot QEMU and verify Stage 1
+        run: |
+          set +e
+          timeout 12s qemu-system-i386 -machine pc -m 128M -cdrom build/lowos-i686-stage1.iso -display none -serial file:build/qemu-serial.log -monitor none -no-reboot -no-shutdown
+          status=$?
+          set -e
+          if [ "$status" -ne 124 ] && [ "$status" -ne 0 ]; then cat build/qemu-serial.log || true; exit 1; fi
+          for marker in "LOWOS-I686-STAGE1: BOOT OK" "GDT: OK" "IDT: OK" "PMM: OK" "PIT: IRQ0 ticks observed" "LOWOS-I686-STAGE1: READY"; do
+            grep -q "$marker" build/qemu-serial.log || { echo "Missing: $marker"; cat build/qemu-serial.log; exit 1; }
+          done
+          cat build/qemu-serial.log
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lowos-i686-legacy-stage1
+          path: |
+            build/lowos-i686-stage1.iso
+            build/kernel.elf
+            build/qemu-serial.log
+          if-no-files-found: warn
+          retention-days: 14
